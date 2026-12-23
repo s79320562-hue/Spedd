@@ -1,4 +1,4 @@
--- Cyber Hub v3 | WindUI edition with tuned aimbot
+-- Cyber Hub v4 | Unified WindUI edition
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
 local Players = game:GetService("Players")
@@ -8,17 +8,20 @@ local Debris = game:GetService("Debris")
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
--- helpers
 local function getHum() local c = LocalPlayer.Character return c and c:FindFirstChildOfClass("Humanoid") end
 local function getRoot() local c = LocalPlayer.Character return c and c:FindFirstChild("HumanoidRootPart") end
 local function notify(t) pcall(function()
     game:GetService("StarterGui"):SetCore("SendNotification", {Title="Cyber Hub", Text=t, Duration=3}) end)
 end
 
-local loops = {}
+local loops, cleanups = {}, {}
 local function registerLoop(id, conn)
     loops[id] = loops[id] or {}
     table.insert(loops[id], conn)
+end
+local function registerCleanup(id, fn)
+    cleanups[id] = cleanups[id] or {}
+    table.insert(cleanups[id], fn)
 end
 local function stopLoop(id)
     if loops[id] then
@@ -27,6 +30,10 @@ local function stopLoop(id)
         end
     end
     loops[id] = {}
+    if cleanups[id] then
+        for _, fn in ipairs(cleanups[id]) do pcall(fn) end
+    end
+    cleanups[id] = {}
 end
 
 -- ============ WINDOW / TABS ============
@@ -34,13 +41,13 @@ local Window = WindUI:CreateWindow({
     Title = "Cyber Hub",
     Icon = "zap",
     Theme = "Dark",
-    Size = UDim2.fromOffset(440, 420),
+    Size = UDim2.fromOffset(440, 440),
 })
 local TabBasic  = Window:Tab({ Title = "Basic",    Icon = "cpu" })
 local TabAdv    = Window:Tab({ Title = "Advanced", Icon = "sparkles" })
 local TabCombat = Window:Tab({ Title = "Combat",   Icon = "crosshair" })
 
--- ============ BASIC ============
+-- ============ BASIC TAB (7 features) ============
 TabBasic:Toggle({ Title = "Speed.exe (+50% / 8s)", Value = false, Callback = function(state)
     if state then
         local hum = getHum() if not hum then return end
@@ -143,7 +150,7 @@ TabBasic:Button({ Title = "Fake Clone", Callback = function()
     Debris:AddItem(clone, 10)
 end })
 
--- ============ ADVANCED ============
+-- ============ ADVANCED TAB (6 features) ============
 TabAdv:Button({ Title = "Teleport.exe (forward)", Callback = function()
     local root = getRoot()
     if root then root.CFrame += root.CFrame.LookVector * 25 end
@@ -180,10 +187,10 @@ TabAdv:Toggle({ Title = "Air Walk (5s)", Value = false, Callback = function(stat
                 plat.Parent = workspace
             end
         end))
-        task.delay(5, function() stopLoop("airwalk") clear() end)
+        registerCleanup("airwalk", clear)
+        task.delay(5, function() stopLoop("airwalk") end)
     else
         stopLoop("airwalk")
-        clear()
     end
 end })
 
@@ -219,41 +226,9 @@ TabAdv:Button({ Title = "Quick Heal (+25%)", Callback = function()
     if hum then hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25) end
 end })
 
--- ============ COMBAT: AIMBOT SETTINGS ============
-local aimSettings = {
-    fov = 150,       -- pixel radius from screen center
-    smoothness = 6,  -- higher = slower/smoother
-    speed = 0.35,    -- lerp speed per frame toward target
-    enabled = false,
-}
+-- ============ COMBAT TAB (20 features + aimbot tuning) ============
+local aimSettings = { fov = 150, smoothness = 6, speed = 0.35, enabled = false }
 
--- Screen-space opponent finder (only within FOV circle)
-local function findTargetInFOV()
-    local camPos = Camera.CFrame.Position
-    local vpSize = Camera.ViewportSize
-    local best, bestRoot, bestDist = nil, nil, aimSettings.fov
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Character then
-            local root = plr.Character:FindFirstChild("HumanoidRootPart")
-            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-            if root and hum and hum.Health > 0 then
-                local sp, onScreen = Camera:WorldToViewportPoint(root.Position)
-                if onScreen and sp.Z > 0 then
-                    local screenPos = Vector2.new(sp.X, sp.Y)
-                    local center = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
-                    local dist = (screenPos - center).Magnitude
-                    if dist < bestDist then
-                        bestDist = dist
-                        best, bestRoot = plr, root
-                    end
-                end
-            end
-        end
-    end
-    return best, bestRoot
-end
-
--- FOV circle rendering
 local fovCircle
 pcall(function()
     fovCircle = Drawing.new("Circle")
@@ -270,44 +245,45 @@ local function updateFOVCircle()
     fovCircle.Visible = aimSettings.enabled
 end
 
-TabCombat:Slider({
-    Title = "Aimbot FOV Radius",
-    Value = { Min = 30, Max = 500, Default = 150 },
-    Callback = function(v)
-        aimSettings.fov = v
-    end,
-})
+local function findTargetInFOV()
+    local vpSize = Camera.ViewportSize
+    local center = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
+    local best, bestRoot, bestDist = nil, nil, aimSettings.fov
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if root and hum and hum.Health > 0 then
+                local sp, onScreen = Camera:WorldToViewportPoint(root.Position)
+                if onScreen and sp.Z > 0 then
+                    local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                    if dist < bestDist then
+                        bestDist = dist
+                        best, bestRoot = plr, root
+                    end
+                end
+            end
+        end
+    end
+    return best, bestRoot
+end
 
-TabCombat:Slider({
-    Title = "Aimbot Smoothness",
-    Value = { Min = 1, Max = 20, Default = 6 },
-    Callback = function(v)
-        aimSettings.smoothness = v
-    end,
-})
+TabCombat:Slider({ Title = "Aimbot FOV Radius", Value = { Min = 30, Max = 500, Default = 150 },
+    Callback = function(v) aimSettings.fov = v end })
+TabCombat:Slider({ Title = "Aimbot Smoothness", Value = { Min = 1, Max = 20, Default = 6 },
+    Callback = function(v) aimSettings.smoothness = v end })
+TabCombat:Slider({ Title = "Aimbot Track Speed", Value = { Min = 0.02, Max = 1, Default = 0.35 },
+    Callback = function(v) aimSettings.speed = v end })
 
-TabCombat:Slider({
-    Title = "Aimbot Track Speed",
-    Value = { Min = 0.02, Max = 1, Default = 0.35 },
-    Callback = function(v)
-        aimSettings.speed = v
-    end,
-})
-
--- main Aimbot loop
 TabCombat:Toggle({ Title = "Aimbot.exe", Value = false, Callback = function(state)
     aimSettings.enabled = state
     updateFOVCircle()
     if state then
         registerLoop("aimbot", RunService.RenderStepped:Connect(function(dt)
-            local target, targetRoot = findTargetInFOV()
-            if targetRoot and Camera then
-                local targetPos = targetRoot.Position
-                -- smooth camera move using TrackSpeed slider
-                local desired = CFrame.new(Camera.CFrame.Position, targetPos)
-                -- scale lerp by track speed, frame-rate independent
+            local _, targetRoot = findTargetInFOV()
+            if targetRoot then
+                local desired = CFrame.new(Camera.CFrame.Position, targetRoot.Position)
                 local alpha = math.clamp(aimSettings.speed * (dt * 60), 0, 1)
-                -- apply smoothness damping
                 alpha = alpha / math.max(aimSettings.smoothness / 3, 1)
                 Camera.CFrame = Camera.CFrame:Lerp(desired, alpha)
             end
@@ -319,34 +295,33 @@ TabCombat:Toggle({ Title = "Aimbot.exe", Value = false, Callback = function(stat
     end
 end })
 
--- ESP
 TabCombat:Toggle({ Title = "ESP", Value = false, Callback = function(state)
-    if state then
-        local hl = {}
-        registerLoop("esp", RunService.RenderStepped:Connect(function()
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer and plr.Character then
-                    local exists
-                    for _, h in ipairs(hl) do if h.Parent == plr.Character then exists = true break end end
-                    if not exists then
-                        local h = Instance.new("Highlight")
-                        h.FillColor = Color3.fromRGB(255, 60, 60)
-                        h.OutlineColor = Color3.fromRGB(255, 255, 0)
-                        h.FillTransparency = 0.4
-                        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                        h.Parent = plr.Character
-                        table.insert(hl, h)
-                    end
+    local hl = {}
+    local function scan()
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                local exists
+                for _, h in ipairs(hl) do if h.Parent == plr.Character then exists = true break end end
+                if not exists then
+                    local h = Instance.new("Highlight")
+                    h.FillColor = Color3.fromRGB(255, 60, 60)
+                    h.OutlineColor = Color3.fromRGB(255, 255, 0)
+                    h.FillTransparency = 0.4
+                    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    h.Parent = plr.Character
+                    table.insert(hl, h)
                 end
             end
-        end))
-        registerLoop("esp", {})
-        loops["esp"].hl = hl
+        end
+    end
+    if state then
+        scan()
+        registerLoop("esp", RunService.RenderStepped:Connect(scan))
+        registerCleanup("esp", function()
+            for _, h in ipairs(hl) do h:Destroy() end
+        end)
     else
         stopLoop("esp")
-        if loops["esp"] and loops["esp"].hl then
-            for _, h in ipairs(loops["esp"].hl) do h:Destroy() end
-        end
     end
 end })
 
@@ -440,13 +415,15 @@ local function spamTool(id, state, delayTime)
                 task.wait(delayTime)
             end
         end)
-    elseif loops[id] then
-        loops[id].active = false
+        registerCleanup(id, function() loops[id].active = false end)
+    else
+        if loops[id] then loops[id].active = false end
     end
 end
 
-TabCombat:Toggle({ Title = "Auto Clicker", Value = false, Callback = function(state) spamTool("autoclick", state, 0.1) end })
-TabCombat:Toggle({ Title = "Rapid Fire", Value = false, Callback = function(state) spamTool("rapid", state, 0.03) end })
+TabCombat:Toggle({ Title = "Auto Clicker", Value = false, Callback = function(s) spamTool("autoclick", s, 0.1) end })
+TabCombat:Toggle({ Title = "Rapid Fire", Value = false, Callback = function(s) spamTool("rapid", s, 0.03) end })
+TabCombat:Toggle({ Title = "Projectile Spam", Value = false, Callback = function(s) spamTool("proj", s, 0.02) end })
 TabCombat:Toggle({ Title = "Auto Combo", Value = false, Callback = function(state)
     if state then
         loops["combo"] = loops["combo"] or {}
@@ -458,9 +435,11 @@ TabCombat:Toggle({ Title = "Auto Combo", Value = false, Callback = function(stat
                 activateTool() task.wait(0.6)
             end
         end)
-    elseif loops["combo"] then loops["combo"].active = false end
+        registerCleanup("combo", function() loops["combo"].active = false end)
+    elseif loops["combo"] then
+        loops["combo"].active = false
+    end
 end })
-TabCombat:Toggle({ Title = "Projectile Spam", Value = false, Callback = function(state) spamTool("proj", state, 0.02) end })
 
 TabCombat:Button({ Title = "Hitbox Expand (local)", Callback = function()
     local char = LocalPlayer.Character
@@ -519,6 +498,7 @@ TabCombat:Toggle({ Title = "Auto Dodge", Value = false, Callback = function(stat
                 task.wait(0.6)
             end
         end)
+        registerCleanup("dodge", function() loops["dodge"].active = false end)
     elseif loops["dodge"] then
         loops["dodge"].active = false
     end
@@ -528,7 +508,7 @@ TabCombat:Toggle({ Title = "Silent Aim (camera)", Value = false, Callback = func
     if state then
         registerLoop("silent", RunService.RenderStepped:Connect(function()
             local _, targetRoot = findTargetInFOV()
-            if targetRoot and Camera then
+            if targetRoot then
                 Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, targetRoot.Position)
             end
         end))
@@ -573,23 +553,25 @@ TabCombat:Toggle({ Title = "Fake Lag (visual)", Value = false, Callback = functi
                 task.wait(0.05)
             end
         end)
-    else
-        if loops["fakelag"] then loops["fakelag"].active = false end
-        local char = LocalPlayer.Character
-        if char then
-            for _, p in ipairs(char:GetDescendants()) do
-                if p:IsA("BasePart") then p.Transparency = 0 end
+        registerCleanup("fakelag", function()
+            loops["fakelag"].active = false
+            local char = LocalPlayer.Character
+            if char then
+                for _, p in ipairs(char:GetDescendants()) do
+                    if p:IsA("BasePart") then p.Transparency = 0 end
+                end
             end
-        end
+        end)
+    else
+        stopLoop("fakelag")
     end
 end })
 
 TabCombat:Toggle({ Title = "X-Ray", Value = false, Callback = function(state)
+    local hl = {}
     if state then
-        local hl = {}
         loops["xray"] = loops["xray"] or {}
         loops["xray"].active = true
-        loops["xray"].hl = hl
         task.spawn(function()
             while loops["xray"].active do
                 for _, obj in ipairs(workspace:GetDescendants()) do
@@ -611,11 +593,12 @@ TabCombat:Toggle({ Title = "X-Ray", Value = false, Callback = function(state)
                 task.wait(0.5)
             end
         end)
-    else
-        if loops["xray"] then
+        registerCleanup("xray", function()
             loops["xray"].active = false
-            for _, h in ipairs(loops["xray"].hl or {}) do h:Destroy() end
-        end
+            for _, h in ipairs(hl) do h:Destroy() end
+        end)
+    else
+        stopLoop("xray")
     end
 end })
 
@@ -623,7 +606,7 @@ TabCombat:Toggle({ Title = "Lock-On", Value = false, Callback = function(state)
     if state then
         registerLoop("lockon", RunService.RenderStepped:Connect(function(dt)
             local _, targetRoot = findTargetInFOV()
-            if targetRoot and Camera then
+            if targetRoot then
                 local desired = CFrame.new(Camera.CFrame.Position, targetRoot.Position)
                 Camera.CFrame = Camera.CFrame:Lerp(desired, math.clamp(dt * 8, 0, 1))
             end
