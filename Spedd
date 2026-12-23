@@ -1,7 +1,5 @@
--- WindUI | Cyber Abilities Hub
-local repo = "https://raw.githubusercontent.com/Fi0x/_wind-ui/refs/heads/main/"
-
-local WindUI = loadstring(game:HttpGet(repo .. "WindUI.lua"))()
+-- WindUI | Cyber Abilities Hub (FIXED)
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -9,28 +7,7 @@ local UserInputService = game:GetService("UserInputService")
 local Debris = game:GetService("Debris")
 
 local LocalPlayer = Players.LocalPlayer
-local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-local Humanoid = Character:WaitForChild("Humanoid")
-local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
 
-LocalPlayer.CharacterAdded:Connect(function(char)
-    Character = char
-    Humanoid = char:WaitForChild("Humanoid")
-    HumanoidRootPart = char:WaitForChild("HumanoidRootPart")
-end)
-
--- ========== WINDOW ==========
-local Window = WindUI:CreateWindow({
-    Title = "Cyber Abilities Hub",
-    Icon = "zap",
-    Size = UDim2.fromOffset(420, 380),
-    Theme = "Dark",
-})
-
-local TabMain = Window:Tab({ Title = "Basic Abilities", Icon = "cpu" })
-local TabAdv  = Window:Tab({ Title = "Advanced", Icon = "sparkles" })
-
--- ========== HELPERS ==========
 local function getHumanoid()
     local char = LocalPlayer.Character
     return char and char:FindFirstChildOfClass("Humanoid")
@@ -41,243 +18,288 @@ local function getRoot()
     return char and char:FindFirstChild("HumanoidRootPart")
 end
 
--- ========== SPEED.EXE (+50% for 8s) ==========
-local speedActive = false
-TabMain:Toggle("Speed.exe (+50% / 8s)", false, function(state)
-    speedActive = state
-    if state then
-        local hum = getHumanoid()
-        local base = hum.WalkSpeed
-        hum.WalkSpeed = base * 1.5
-        task.delay(8, function()
-            if getHumanoid() then
-                getHumanoid().WalkSpeed = base
-            end
-            speedActive = false
-        end)
-        WindUI:Notify({ Title = "Speed.exe", Content = "Speed boosted for 8 seconds", Duration = 3 })
-    end
-end)
+-- ========== WINDOW ==========
+local Window = WindUI:CreateWindow({
+    Title = "Cyber Abilities Hub",
+    Icon = "zap",
+    Theme = "Dark",
+    Size = UDim2.fromOffset(420, 380),
+})
+
+local TabMain = Window:Tab({ Title = "Basic Abilities", Icon = "cpu" })
+local TabAdv = Window:Tab({ Title = "Advanced", Icon = "sparkles" })
+
+-- ========== SPEED.EXE ==========
+TabMain:Toggle({
+    Title = "Speed.exe (+50% / 8s)",
+    Value = false,
+    Callback = function(state)
+        if state then
+            local hum = getHumanoid()
+            if not hum then return end
+            local base = hum.WalkSpeed
+            hum.WalkSpeed = base * 1.5
+            WindUI:Notify({ Title = "Speed.exe", Content = "Speed boosted for 8 seconds", Duration = 3 })
+            task.delay(8, function()
+                local h = getHumanoid()
+                if h then h.WalkSpeed = base end
+            end)
+        end
+    end,
+})
 
 -- ========== MINI DASH ==========
 local dashCooldown = false
-TabMain:Button("Mini Dash", function()
-    if dashCooldown then return end
-    local root = getRoot()
-    if not root then return end
-    dashCooldown = true
-    local dir = root.CFrame.LookVector
-    local bodyVel = Instance.new("BodyVelocity")
-    bodyVel.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-    bodyVel.Velocity = dir * 80 + Vector3.new(0, 10, 0)
-    bodyVel.Parent = root
-    Debris:AddItem(bodyVel, 0.25)
-    task.delay(1, function() dashCooldown = false end)
-end)
+TabMain:Button({
+    Title = "Mini Dash",
+    Callback = function()
+        if dashCooldown then return end
+        local root = getRoot()
+        if not root then return end
+        dashCooldown = true
+        local bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        bv.Velocity = root.CFrame.LookVector * 80 + Vector3.new(0, 10, 0)
+        bv.Parent = root
+        Debris:AddItem(bv, 0.25)
+        task.delay(1, function() dashCooldown = false end)
+    end,
+})
 
--- ========== INVISIBILITY (5s, client-side visual) ==========
-TabMain:Button("Invisibility (5s)", function()
-    local char = LocalPlayer.Character
-    if not char then return end
-    for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") or part:IsA("Decal") then
-            part.Transparency = 1
+-- ========== INVISIBILITY (local visual, 5s) ==========
+TabMain:Button({
+    Title = "Invisibility (5s)",
+    Callback = function()
+        local char = LocalPlayer.Character
+        if not char then return end
+        for _, p in ipairs(char:GetDescendants()) do
+            if p:IsA("BasePart") or p:IsA("Decal") then
+                p.Transparency = 1
+            end
         end
-    end
-    WindUI:Notify({ Title = "Invisibility", Content = "Invisible for 5s (local visual)", Duration = 3 })
-    task.delay(5, function()
-        if LocalPlayer.Character then
-            for _, part in ipairs(LocalPlayer.Character:GetDescendants()) do
-                if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
-                    part.Transparency = 0
-                elseif part:IsA("Decal") then
-                    part.Transparency = 0
+        WindUI:Notify({ Title = "Invisibility", Content = "Invisible for 5s (local)", Duration = 3 })
+        task.delay(5, function()
+            local c = LocalPlayer.Character
+            if not c then return end
+            for _, p in ipairs(c:GetDescendants()) do
+                if (p:IsA("BasePart") and p.Name ~= "HumanoidRootPart") or p:IsA("Decal") then
+                    p.Transparency = 0
+                end
+            end
+        end)
+    end,
+})
+
+-- ========== GLITCH PUNCH (knock nearby NPCs) ==========
+TabMain:Button({
+    Title = "Glitch Punch (knock NPCs)",
+    Callback = function()
+        local root = getRoot()
+        if not root then return end
+        for _, other in ipairs(workspace:GetDescendants()) do
+            if other:IsA("BasePart") and not other.Anchored
+                and not other:IsDescendantOf(LocalPlayer.Character)
+                and other.Parent and other.Parent:FindFirstChildOfClass("Humanoid")
+                and (root.Position - other.Position).Magnitude < 10 then
+                other:ApplyImpulse((other.Position - root.Position).Unit * 50 + Vector3.new(0, 20, 0))
+            end
+        end
+    end,
+})
+
+-- ========== WALL VISION (5s) ==========
+TabMain:Button({
+    Title = "Wall Vision (5s)",
+    Callback = function()
+        local highlights = {}
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and plr.Character then
+                local h = Instance.new("Highlight")
+                h.FillColor = Color3.fromRGB(255, 0, 255)
+                h.OutlineColor = Color3.fromRGB(0, 255, 255)
+                h.FillTransparency = 0.5
+                h.Parent = plr.Character
+                table.insert(highlights, h)
+            end
+        end
+        task.delay(5, function()
+            for _, h in ipairs(highlights) do h:Destroy() end
+        end)
+    end,
+})
+
+-- ========== DOUBLE JUMP ==========
+local doubleJumpConn = nil
+local canDoubleJump = false
+local jumpedOnce = false
+
+TabMain:Toggle({
+    Title = "Double Jump",
+    Value = false,
+    Callback = function(state)
+        canDoubleJump = state
+        if state and not doubleJumpConn then
+            doubleJumpConn = UserInputService.JumpRequest:Connect(function()
+                if not canDoubleJump then return end
+                local hum = getHumanoid()
+                if not hum then return end
+                if hum.FloorMaterial == Enum.Material.Air and not jumpedOnce then
+                    jumpedOnce = true
+                    hum:ChangeState(Enum.HumanoidStateType.Jumping)
+                elseif hum.FloorMaterial ~= Enum.Material.Air then
+                    jumpedOnce = false
+                end
+            end)
+        elseif not state and doubleJumpConn then
+            doubleJumpConn:Disconnect()
+            doubleJumpConn = nil
+            jumpedOnce = false
+        end
+    end,
+})
+
+-- ========== FAKE CLONE ==========
+TabMain:Button({
+    Title = "Fake Clone",
+    Callback = function()
+        local char = LocalPlayer.Character
+        local root = getRoot()
+        if not char or not root or not char:FindFirstChild("Head") then return end
+        local clone = Instance.new("Model")
+        for _, part in ipairs(char:GetChildren()) do
+            if part:IsA("BasePart") or part:IsA("Shirt") or part:IsA("Pants") then
+                local c = part:Clone()
+                c.Parent = clone
+                if c:IsA("BasePart") then
+                    c.Anchored = true
+                    c.CanCollide = false
+                    c.Transparency = 0.3
+                    c.Color = Color3.fromRGB(0, 255, 255)
                 end
             end
         end
-    end)
-end)
-
--- ========== GLITCH PUNCH (knockback visual on Ragdoll humanoid physics) ==========
-TabMain:Button("Glitch Punch (knock NPCs)", function()
-    -- Works on NPCs / unanchored parts near you (real players need server power)
-    local root = getRoot()
-    if not root then return end
-    for _, other in ipairs(workspace:GetDescendants()) do
-        if other:IsA("BasePart") and not other.Anchored
-        and not other:IsDescendantOf(LocalPlayer.Character)
-        and (other.Parent and other.Parent:FindFirstChildOfClass("Humanoid"))
-        and (root.Position - other.Position).Magnitude < 10 then
-            other:ApplyImpulse((other.Position - root.Position).Unit * 50 + Vector3.new(0, 20, 0))
-        end
-    end
-end)
-
--- ========== WALL VISION (5s) ==========
-TabMain:Button("Wall Vision (5s)", function()
-    local highlights = {}
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Character then
-            local h = Instance.new("Highlight")
-            h.FillColor = Color3.fromRGB(255, 0, 255)
-            h.OutlineColor = Color3.fromRGB(0, 255, 255)
-            h.FillTransparency = 0.5
-            h.Parent = plr.Character
-            table.insert(highlights, h)
-        end
-    end
-    task.delay(5, function()
-        for _, h in ipairs(highlights) do h:Destroy() end
-    end)
-end)
-
--- ========== DOUBLE JUMP ==========
-local canDoubleJump = false
-local jumpedOnce = false
-TabMain:Toggle("Double Jump", false, function(state)
-    canDoubleJump = state
-    if state then
-        local conn
-        conn = UserInputService.JumpRequest:Connect(function()
-            if not canDoubleJump then
-                conn:Disconnect()
-                return
-            end
-            local hum = getHumanoid()
-            if hum and hum.FloorMaterial == Enum.Material.Air and not jumpedOnce then
-                jumpedOnce = true
-                hum:ChangeState(Enum.HumanoidStateType.Jumping)
-            elseif hum and hum.FloorMaterial ~= Enum.Material.Air then
-                jumpedOnce = false
-            end
-        end)
-    end
-end)
-
--- ========== FAKE CLONE (visual decoy) ==========
-TabMain:Button("Fake Clone", function()
-    local char = LocalPlayer.Character
-    if not char or not char:FindFirstChild("Head") then return end
-    local clone = Instance.new("Model")
-    for _, part in ipairs(char:GetChildren()) do
-        if part:IsA("BasePart") or part:IsA("Shirt") or part:IsA("Pants") then
-            part:Clone().Parent = clone
-        end
-    end
-    for _, p in ipairs(clone:GetChildren()) do
-        if p:IsA("BasePart") then
-            p.Anchored = true
-            p.CanCollide = false
-            p.Transparency = 0.3
-            p.Color = Color3.fromRGB(0, 255, 255)
-        end
-    end
-    clone:PivotTo(getRoot().CFrame * CFrame.new(5, 0, 5))
-    clone.Parent = workspace
-    Debris:AddItem(clone, 10)
-end)
+        clone.Name = "FakeClone"
+        clone:PivotTo(root.CFrame * CFrame.new(5, 0, 5))
+        clone.Parent = workspace
+        Debris:AddItem(clone, 10)
+    end,
+})
 
 -- ========== TELEPORT.EXE ==========
-TabAdv:Button("Teleport.exe (forward)", function()
-    local root = getRoot()
-    if root then
-        root.CFrame = root.CFrame + root.CFrame.LookVector * 25
-    end
-end)
+TabAdv:Button({
+    Title = "Teleport.exe (forward)",
+    Callback = function()
+        local root = getRoot()
+        if root then
+            root.CFrame = root.CFrame + root.CFrame.LookVector * 25
+        end
+    end,
+})
 
 -- ========== SHADOW STEP ==========
-TabAdv:Button("Shadow Step", function()
-    local root = getRoot()
-    if not root then return end
-    -- leave a "shadow" marker behind
-    local shadow = Instance.new("Part")
-    shadow.Shape = Enum.PartType.Ball
-    shadow.Size = Vector3.new(3, 5, 3)
-    shadow.Material = Enum.Material.Neon
-    shadow.Color = Color3.fromRGB(20, 20, 20)
-    shadow.Anchored = true
-    shadow.CanCollide = false
-    shadow.CFrame = root.CFrame
-    shadow.Parent = workspace
-    Debris:AddItem(shadow, 4)
-    root.CFrame = root.CFrame + root.CFrame.LookVector * 40
-end)
+TabAdv:Button({
+    Title = "Shadow Step",
+    Callback = function()
+        local root = getRoot()
+        if not root then return end
+        local shadow = Instance.new("Part")
+        shadow.Shape = Enum.PartType.Ball
+        shadow.Size = Vector3.new(3, 5, 3)
+        shadow.Material = Enum.Material.Neon
+        shadow.Color = Color3.fromRGB(20, 20, 20)
+        shadow.Anchored = true
+        shadow.CanCollide = false
+        shadow.CFrame = root.CFrame
+        shadow.Parent = workspace
+        Debris:AddItem(shadow, 4)
+        root.CFrame = root.CFrame + root.CFrame.LookVector * 40
+    end,
+})
 
--- ========== AIR WALK (5s invisible platforms) ==========
-local airWalkEnabled = false
-local airWalkConn
-TabAdv:Toggle("Air Walk (5s)", false, function(state)
-    airWalkEnabled = state
-    if state then
-        airWalkConn = RunService.RenderStepped:Connect(function()
-            local char = LocalPlayer.Character
-            local root = char and char:FindFirstChild("HumanoidRootPart")
-            if root and not workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name) then
-                local plat = Instance.new("Part")
-                plat.Name = "AirPlatform_" .. LocalPlayer.Name
-                plat.Size = Vector3.new(6, 0.5, 6)
-                plat.Anchored = true
-                plat.Transparency = 1
-                plat.CFrame = root.CFrame - Vector3.new(0, 3.5, 0)
-                plat.Parent = workspace
-            end
-        end)
-        task.delay(5, function()
-            airWalkEnabled = false
-            if airWalkConn then airWalkConn:Disconnect() end
+-- ========== AIR WALK (5s) ==========
+local airWalkConn = nil
+TabAdv:Toggle({
+    Title = "Air Walk (5s)",
+    Value = false,
+    Callback = function(state)
+        local function clearPlatform()
             local p = workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name)
             if p then p:Destroy() end
-        end)
-    else
-        if airWalkConn then airWalkConn:Disconnect() end
-        local p = workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name)
-        if p then p:Destroy() end
-    end
-end)
-
--- ========== CYBER SHIELD (visual sphere around you) ==========
-TabAdv:Button("Cyber Shield", function()
-    local root = getRoot()
-    if not root then return end
-    local shield = Instance.new("Part")
-    shield.Shape = Enum.PartType.Ball
-    shield.Size = Vector3.new(10, 10, 10)
-    shield.Material = Enum.Material.ForceField
-    shield.Color = Color3.fromRGB(0, 200, 255)
-    shield.Anchored = true
-    shield.CanCollide = false
-    shield.CFrame = root.CFrame
-    shield.Parent = workspace
-    Debris:AddItem(shield, 8)
-end)
-
--- ========== FLASHBANG.EXE (visual flash on your screen) ==========
-TabAdv:Button("Flashbang.exe", function()
-    local gui = Instance.new("ScreenGui")
-    gui.Name = "Flashbang"
-    gui.IgnoreGuiInset = true
-    local frame = Instance.new("Frame")
-    frame.Size = UDim2.fromScale(1, 1)
-    frame.BackgroundColor3 = Color3.new(1, 1, 1)
-    frame.Parent = gui
-    gui.Parent = game:GetService("CoreGui")
-    -- fade out
-    task.spawn(function()
-        for i = 1, 20 do
-            frame.BackgroundTransparency = i / 20
-            task.wait(0.1)
         end
-        gui:Destroy()
-    end)
-end)
+        if state then
+            airWalkConn = RunService.RenderStepped:Connect(function()
+                local root = getRoot()
+                if root and not workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name) then
+                    local plat = Instance.new("Part")
+                    plat.Name = "AirPlatform_" .. LocalPlayer.Name
+                    plat.Size = Vector3.new(6, 0.5, 6)
+                    plat.Anchored = true
+                    plat.Transparency = 1
+                    plat.CFrame = root.CFrame - Vector3.new(0, 3.5, 0)
+                    plat.Parent = workspace
+                end
+            end)
+            task.delay(5, function()
+                if airWalkConn then airWalkConn:Disconnect() airWalkConn = nil end
+                clearPlatform()
+            end)
+        else
+            if airWalkConn then airWalkConn:Disconnect() airWalkConn = nil end
+            clearPlatform()
+        end
+    end,
+})
 
--- ========== QUICK HEAL (works only if Humanoid.Health is client-replicated; often blocked) ==========
-TabAdv:Button("Quick Heal (+25%)", function()
-    local hum = getHumanoid()
-    if hum then
-        hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25)
-    end
-end)
+-- ========== CYBER SHIELD (visual) ==========
+TabAdv:Button({
+    Title = "Cyber Shield",
+    Callback = function()
+        local root = getRoot()
+        if not root then return end
+        local shield = Instance.new("Part")
+        shield.Shape = Enum.PartType.Ball
+        shield.Size = Vector3.new(10, 10, 10)
+        shield.Material = Enum.Material.ForceField
+        shield.Color = Color3.fromRGB(0, 200, 255)
+        shield.Anchored = true
+        shield.CanCollide = false
+        shield.CFrame = root.CFrame
+        shield.Parent = workspace
+        Debris:AddItem(shield, 8)
+    end,
+})
 
-Window:SelectTab(1)
+-- ========== FLASHBANG.EXE ==========
+TabAdv:Button({
+    Title = "Flashbang.exe",
+    Callback = function()
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "Flashbang"
+        gui.IgnoreGuiInset = true
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.fromScale(1, 1)
+        frame.BackgroundColor3 = Color3.new(1, 1, 1)
+        frame.Parent = gui
+        gui.Parent = game:GetService("CoreGui")
+        task.spawn(function()
+            for i = 1, 20 do
+                frame.BackgroundTransparency = i / 20
+                task.wait(0.1)
+            end
+            gui:Destroy()
+        end)
+    end,
+})
+
+-- ========== QUICK HEAL ==========
+TabAdv:Button({
+    Title = "Quick Heal (+25%)",
+    Callback = function()
+        local hum = getHumanoid()
+        if hum then
+            hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25)
+        end
+    end,
+})
+
 WindUI:Notify({ Title = "Loaded", Content = "Cyber Abilities Hub ready", Duration = 4 })
