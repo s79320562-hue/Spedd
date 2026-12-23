@@ -1,4 +1,4 @@
--- Cyber Hub v4 | Unified WindUI edition
+-- Cyber Hub v5 | Unified WindUI edition (FOV toggle + wall check aimbot)
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
 local Players = game:GetService("Players")
@@ -47,7 +47,7 @@ local TabBasic  = Window:Tab({ Title = "Basic",    Icon = "cpu" })
 local TabAdv    = Window:Tab({ Title = "Advanced", Icon = "sparkles" })
 local TabCombat = Window:Tab({ Title = "Combat",   Icon = "crosshair" })
 
--- ============ BASIC TAB (7 features) ============
+-- ============ BASIC TAB ============
 TabBasic:Toggle({ Title = "Speed.exe (+50% / 8s)", Value = false, Callback = function(state)
     if state then
         local hum = getHum() if not hum then return end
@@ -150,7 +150,7 @@ TabBasic:Button({ Title = "Fake Clone", Callback = function()
     Debris:AddItem(clone, 10)
 end })
 
--- ============ ADVANCED TAB (6 features) ============
+-- ============ ADVANCED TAB ============
 TabAdv:Button({ Title = "Teleport.exe (forward)", Callback = function()
     local root = getRoot()
     if root then root.CFrame += root.CFrame.LookVector * 25 end
@@ -226,8 +226,15 @@ TabAdv:Button({ Title = "Quick Heal (+25%)", Callback = function()
     if hum then hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25) end
 end })
 
--- ============ COMBAT TAB (20 features + aimbot tuning) ============
-local aimSettings = { fov = 150, smoothness = 6, speed = 0.35, enabled = false }
+-- ============ COMBAT TAB ============
+local aimSettings = {
+    fov = 150,
+    smoothness = 6,
+    speed = 0.35,
+    enabled = false,
+    showFOV = true,
+    wallCheck = true,
+}
 
 local fovCircle
 pcall(function()
@@ -242,7 +249,17 @@ local function updateFOVCircle()
     if not fovCircle then return end
     fovCircle.Radius = aimSettings.fov
     fovCircle.Position = Camera.ViewportSize / 2
-    fovCircle.Visible = aimSettings.enabled
+    fovCircle.Visible = aimSettings.enabled and aimSettings.showFOV
+end
+
+local function hasLineOfSight(targetRoot)
+    local origin = Camera.CFrame.Position
+    local direction = targetRoot.Position - origin
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = { LocalPlayer.Character, targetRoot.Parent }
+    local result = workspace:Raycast(origin, direction, params)
+    return result == nil
 end
 
 local function findTargetInFOV()
@@ -258,8 +275,10 @@ local function findTargetInFOV()
                 if onScreen and sp.Z > 0 then
                     local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
                     if dist < bestDist then
-                        bestDist = dist
-                        best, bestRoot = plr, root
+                        if not aimSettings.wallCheck or hasLineOfSight(root) then
+                            bestDist = dist
+                            best, bestRoot = plr, root
+                        end
                     end
                 end
             end
@@ -269,11 +288,21 @@ local function findTargetInFOV()
 end
 
 TabCombat:Slider({ Title = "Aimbot FOV Radius", Value = { Min = 30, Max = 500, Default = 150 },
-    Callback = function(v) aimSettings.fov = v end })
+    Callback = function(v) aimSettings.fov = v updateFOVCircle() end })
 TabCombat:Slider({ Title = "Aimbot Smoothness", Value = { Min = 1, Max = 20, Default = 6 },
     Callback = function(v) aimSettings.smoothness = v end })
 TabCombat:Slider({ Title = "Aimbot Track Speed", Value = { Min = 0.02, Max = 1, Default = 0.35 },
     Callback = function(v) aimSettings.speed = v end })
+
+TabCombat:Toggle({ Title = "Show FOV Circle", Value = true, Callback = function(state)
+    aimSettings.showFOV = state
+    updateFOVCircle()
+end })
+
+TabCombat:Toggle({ Title = "Aimbot Wall Check", Value = true, Callback = function(state)
+    aimSettings.wallCheck = state
+    notify("Wall check: " .. (state and "ON (visible targets only)" or "OFF (aims through walls)"))
+end })
 
 TabCombat:Toggle({ Title = "Aimbot.exe", Value = false, Callback = function(state)
     aimSettings.enabled = state
