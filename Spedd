@@ -1,305 +1,816 @@
--- WindUI | Cyber Abilities Hub (FIXED)
-local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
-
+-- Cyber Abilities Hub v2 (Basic / Advanced / Combat tabs, standalone)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Debris = game:GetService("Debris")
 
 local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
 
-local function getHumanoid()
-    local char = LocalPlayer.Character
-    return char and char:FindFirstChildOfClass("Humanoid")
+local function getHum() local c = LocalPlayer.Character return c and c:FindFirstChildOfClass("Humanoid") end
+local function getRoot() local c = LocalPlayer.Character return c and c:FindFirstChild("HumanoidRootPart") end
+
+local function notify(text)
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {Title = "Cyber Hub", Text = text, Duration = 3})
+    end)
 end
 
-local function getRoot()
-    local char = LocalPlayer.Character
-    return char and char:FindFirstChild("HumanoidRootPart")
-end
-
--- ========== WINDOW ==========
-local Window = WindUI:CreateWindow({
-    Title = "Cyber Abilities Hub",
-    Icon = "zap",
-    Theme = "Dark",
-    Size = UDim2.fromOffset(420, 380),
-})
-
-local TabMain = Window:Tab({ Title = "Basic Abilities", Icon = "cpu" })
-local TabAdv = Window:Tab({ Title = "Advanced", Icon = "sparkles" })
-
--- ========== SPEED.EXE ==========
-TabMain:Toggle({
-    Title = "Speed.exe (+50% / 8s)",
-    Value = false,
-    Callback = function(state)
-        if state then
-            local hum = getHumanoid()
-            if not hum then return end
-            local base = hum.WalkSpeed
-            hum.WalkSpeed = base * 1.5
-            WindUI:Notify({ Title = "Speed.exe", Content = "Speed boosted for 8 seconds", Duration = 3 })
-            task.delay(8, function()
-                local h = getHumanoid()
-                if h then h.WalkSpeed = base end
-            end)
-        end
-    end,
-})
-
--- ========== MINI DASH ==========
-local dashCooldown = false
-TabMain:Button({
-    Title = "Mini Dash",
-    Callback = function()
-        if dashCooldown then return end
-        local root = getRoot()
-        if not root then return end
-        dashCooldown = true
-        local bv = Instance.new("BodyVelocity")
-        bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-        bv.Velocity = root.CFrame.LookVector * 80 + Vector3.new(0, 10, 0)
-        bv.Parent = root
-        Debris:AddItem(bv, 0.25)
-        task.delay(1, function() dashCooldown = false end)
-    end,
-})
-
--- ========== INVISIBILITY (local visual, 5s) ==========
-TabMain:Button({
-    Title = "Invisibility (5s)",
-    Callback = function()
-        local char = LocalPlayer.Character
-        if not char then return end
-        for _, p in ipairs(char:GetDescendants()) do
-            if p:IsA("BasePart") or p:IsA("Decal") then
-                p.Transparency = 1
-            end
-        end
-        WindUI:Notify({ Title = "Invisibility", Content = "Invisible for 5s (local)", Duration = 3 })
-        task.delay(5, function()
-            local c = LocalPlayer.Character
-            if not c then return end
-            for _, p in ipairs(c:GetDescendants()) do
-                if (p:IsA("BasePart") and p.Name ~= "HumanoidRootPart") or p:IsA("Decal") then
-                    p.Transparency = 0
+-- nearest opponent (other player character with HumanoidRootPart)
+local function nearestOpponent(maxDist)
+    local myRoot = getRoot()
+    if not myRoot then return nil, nil end
+    local best, bestPart, bestDist = nil, nil, maxDist or math.huge
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local part = plr.Character:FindFirstChild("HumanoidRootPart")
+            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+            if part and hum and hum.Health > 0 then
+                local d = (part.Position - myRoot.Position).Magnitude
+                if d < bestDist then
+                    best, bestPart, bestDist = plr, part, d
                 end
             end
-        end)
-    end,
-})
+        end
+    end
+    return best, bestPart
+end
 
--- ========== GLITCH PUNCH (knock nearby NPCs) ==========
-TabMain:Button({
-    Title = "Glitch Punch (knock NPCs)",
-    Callback = function()
-        local root = getRoot()
-        if not root then return end
-        for _, other in ipairs(workspace:GetDescendants()) do
-            if other:IsA("BasePart") and not other.Anchored
-                and not other:IsDescendantOf(LocalPlayer.Character)
-                and other.Parent and other.Parent:FindFirstChildOfClass("Humanoid")
-                and (root.Position - other.Position).Magnitude < 10 then
-                other:ApplyImpulse((other.Position - root.Position).Unit * 50 + Vector3.new(0, 20, 0))
+-- GUI
+local gui = Instance.new("ScreenGui")
+gui.Name = "CyberHub"
+gui.ResetOnSpawn = false
+if not pcall(function() gui.Parent = game:GetService("CoreGui") end) then
+    gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(300, 500)
+frame.Position = UDim2.new(0, 20, 0.5, -250)
+frame.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 34)
+title.BackgroundTransparency = 1
+title.Text = "⚡ Cyber Abilities Hub"
+title.TextColor3 = Color3.fromRGB(0, 255, 255)
+title.TextSize = 18
+title.Font = Enum.Font.GothamBold
+title.Parent = frame
+
+-- tab bar
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, -16, 0, 30)
+tabBar.Position = UDim2.new(0, 8, 0, 36)
+tabBar.BackgroundTransparency = 1
+tabBar.Parent = frame
+local tabLayout = Instance.new("UIListLayout", tabBar)
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 6)
+
+local scrolls = {}
+local activeTab
+local function makeTab(name)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 88, 1, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Text = name
+    btn.TextSize = 13
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 0
+    btn.Parent = tabBar
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -76)
+    scroll.Position = UDim2.new(0, 8, 0, 70)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.Parent = frame
+    local layout = Instance.new("UIListLayout", scroll)
+    layout.Padding = UDim.new(0, 6)
+    scrolls[scroll] = true
+
+    btn.MouseButton1Click:Connect(function()
+        for s in pairs(scrolls) do s.Visible = false end
+        scroll.Visible = true
+        for _, child in ipairs(tabBar:GetChildren()) do
+            if child:IsA("TextButton") then
+                child.BackgroundColor3 = child == btn and Color3.fromRGB(0, 140, 200) or Color3.fromRGB(40, 40, 60)
             end
         end
-    end,
-})
+    end)
+    return scroll
+end
 
--- ========== WALL VISION (5s) ==========
-TabMain:Button({
-    Title = "Wall Vision (5s)",
-    Callback = function()
-        local highlights = {}
+local TabBasic    = makeTab("Basic")
+local TabAdv      = makeTab("Advanced")
+local TabCombat   = makeTab("Combat")
+
+-- element builders
+local orderCounter = 0
+local function nextOrder() orderCounter += 1 return orderCounter end
+
+local function addButton(parentTab, text, callback)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -8, 0, 32)
+    b.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Text = text
+    b.TextSize = 14
+    b.Font = Enum.Font.Gotham
+    b.BorderSizePixel = 0
+    b.LayoutOrder = nextOrder()
+    b.Parent = parentTab
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    b.MouseButton1Click:Connect(function()
+        b.BackgroundColor3 = Color3.fromRGB(0, 200, 255)
+        task.delay(0.15, function() b.BackgroundColor3 = Color3.fromRGB(40, 40, 60) end)
+        local ok, err = pcall(callback)
+        if not ok then notify("Error: " .. tostring(err)) end
+    end)
+end
+
+local function addToggle(parentTab, text, callback)
+    local state = false
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -8, 0, 32)
+    b.BackgroundColor3 = Color3.fromRGB(40, 40, 60)
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Text = text .. ": OFF"
+    b.TextSize = 14
+    b.Font = Enum.Font.Gotham
+    b.BorderSizePixel = 0
+    b.LayoutOrder = nextOrder()
+    b.Parent = parentTab
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    b.MouseButton1Click:Connect(function()
+        state = not state
+        b.Text = text .. ": " .. (state and "ON" or "OFF")
+        b.BackgroundColor3 = state and Color3.fromRGB(0, 120, 60) or Color3.fromRGB(40, 40, 60)
+        local ok, err = pcall(callback, state)
+        if not ok then notify("Error: " .. tostring(err)) end
+    end)
+end
+
+-- loop registry so toggles can clean up their connections
+local loops = {}
+local function registerLoop(id, conn)
+    loops[id] = loops[id] or {}
+    table.insert(loops[id], conn)
+end
+local function stopLoop(id)
+    if loops[id] then
+        for _, c in ipairs(loops[id]) do
+            if typeof(c) == "RBXScriptConnection" then c:Disconnect() end
+        end
+    end
+    loops[id] = {}
+end
+
+-- ===================== BASIC TAB =====================
+addToggle(TabBasic, "Speed.exe (+50% / 8s)", function(state)
+    if state then
+        local hum = getHum() if not hum then return end
+        local base = hum.WalkSpeed
+        hum.WalkSpeed = base * 1.5
+        notify("Speed boosted 8s")
+        task.delay(8, function() local h = getHum() if h then h.WalkSpeed = base end end)
+    end
+end)
+
+local dashCD = false
+addButton(TabBasic, "Mini Dash", function()
+    if dashCD then return end
+    local root = getRoot() if not root then return end
+    dashCD = true
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+    bv.Velocity = root.CFrame.LookVector * 80 + Vector3.new(0, 10, 0)
+    bv.Parent = root
+    Debris:AddItem(bv, 0.25)
+    task.delay(1, function() dashCD = false end)
+end)
+
+addButton(TabBasic, "Invisibility (5s)", function()
+    local char = LocalPlayer.Character if not char then return end
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") or p:IsA("Decal") then p.Transparency = 1 end
+    end
+    task.delay(5, function()
+        local c = LocalPlayer.Character if not c then return end
+        for _, p in ipairs(c:GetDescendants()) do
+            if (p:IsA("BasePart") and p.Name ~= "HumanoidRootPart") or p:IsA("Decal") then p.Transparency = 0 end
+        end
+    end)
+end)
+
+addButton(TabBasic, "Glitch Punch (knock NPCs)", function()
+    local root = getRoot() if not root then return end
+    for _, other in ipairs(workspace:GetDescendants()) do
+        if other:IsA("BasePart") and not other.Anchored
+            and not other:IsDescendantOf(LocalPlayer.Character)
+            and other.Parent and other.Parent:FindFirstChildOfClass("Humanoid")
+            and (root.Position - other.Position).Magnitude < 10 then
+            other:ApplyImpulse((other.Position - root.Position).Unit * 50 + Vector3.new(0, 20, 0))
+        end
+    end
+end)
+
+addButton(TabBasic, "Wall Vision (5s)", function()
+    local hl = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and plr.Character then
+            local h = Instance.new("Highlight")
+            h.FillColor = Color3.fromRGB(255, 0, 255)
+            h.OutlineColor = Color3.fromRGB(0, 255, 255)
+            h.FillTransparency = 0.5
+            h.Parent = plr.Character
+            table.insert(hl, h)
+        end
+    end
+    task.delay(5, function() for _, h in ipairs(hl) do h:Destroy() end end)
+end)
+
+addToggle(TabBasic, "Double Jump", function(state)
+    if state then
+        local jumpedOnce = false
+        local conn
+        conn = UserInputService.JumpRequest:Connect(function()
+            local hum = getHum() if not hum then return end
+            if hum.FloorMaterial == Enum.Material.Air and not jumpedOnce then
+                jumpedOnce = true
+                hum:ChangeState(Enum.HumanoidStateType.Jumping)
+            elseif hum.FloorMaterial ~= Enum.Material.Air then
+                jumpedOnce = false
+            end
+        end)
+        registerLoop("dj", conn)
+    else
+        stopLoop("dj")
+    end
+end)
+
+addButton(TabBasic, "Fake Clone", function()
+    local char = LocalPlayer.Character
+    local root = getRoot()
+    if not char or not root or not char:FindFirstChild("Head") then return end
+    local clone = Instance.new("Model")
+    clone.Name = "FakeClone"
+    for _, part in ipairs(char:GetChildren()) do
+        if part:IsA("BasePart") or part:IsA("Shirt") or part:IsA("Pants") then
+            local c = part:Clone()
+            c.Parent = clone
+            if c:IsA("BasePart") then
+                c.Anchored = true c.CanCollide = false
+                c.Transparency = 0.3 c.Color = Color3.fromRGB(0, 255, 255)
+            end
+        end
+    end
+    clone:PivotTo(root.CFrame * CFrame.new(5, 0, 5))
+    clone.Parent = workspace
+    Debris:AddItem(clone, 10)
+end)
+
+-- ===================== ADVANCED TAB =====================
+addButton(TabAdv, "Teleport.exe (forward)", function()
+    local root = getRoot()
+    if root then root.CFrame += root.CFrame.LookVector * 25 end
+end)
+
+addButton(TabAdv, "Shadow Step", function()
+    local root = getRoot() if not root then return end
+    local sh = Instance.new("Part")
+    sh.Shape = Enum.PartType.Ball
+    sh.Size = Vector3.new(3, 5, 3)
+    sh.Material = Enum.Material.Neon
+    sh.Color = Color3.fromRGB(20, 20, 20)
+    sh.Anchored = true sh.CanCollide = false
+    sh.CFrame = root.CFrame
+    sh.Parent = workspace
+    Debris:AddItem(sh, 4)
+    root.CFrame += root.CFrame.LookVector * 40
+end)
+
+addToggle(TabAdv, "Air Walk (5s)", function(state)
+    local function clear()
+        local p = workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name)
+        if p then p:Destroy() end
+    end
+    if state then
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local root = getRoot()
+            if root and not workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name) then
+                local plat = Instance.new("Part")
+                plat.Name = "AirPlatform_" .. LocalPlayer.Name
+                plat.Size = Vector3.new(6, 0.5, 6)
+                plat.Anchored = true plat.Transparency = 1
+                plat.CFrame = root.CFrame - Vector3.new(0, 3.5, 0)
+                plat.Parent = workspace
+            end
+        end)
+        registerLoop("airwalk", conn)
+        task.delay(5, function() stopLoop("airwalk") clear() end)
+    else
+        stopLoop("airwalk")
+        clear()
+    end
+end)
+
+addButton(TabAdv, "Cyber Shield", function()
+    local root = getRoot() if not root then return end
+    local s = Instance.new("Part")
+    s.Shape = Enum.PartType.Ball
+    s.Size = Vector3.new(10, 10, 10)
+    s.Material = Enum.Material.ForceField
+    s.Color = Color3.fromRGB(0, 200, 255)
+    s.Anchored = true s.CanCollide = false
+    s.CFrame = root.CFrame
+    s.Parent = workspace
+    Debris:AddItem(s, 8)
+end)
+
+addButton(TabAdv, "Flashbang.exe", function()
+    local g = Instance.new("ScreenGui")
+    g.Name = "Flashbang" g.IgnoreGuiInset = true
+    local f = Instance.new("Frame")
+    f.Size = UDim2.fromScale(1, 1)
+    f.BackgroundColor3 = Color3.new(1, 1, 1)
+    f.Parent = g
+    g.Parent = gui
+    task.spawn(function()
+        for i = 1, 20 do f.BackgroundTransparency = i / 20 task.wait(0.05) end
+        g:Destroy()
+    end)
+end)
+
+addButton(TabAdv, "Quick Heal (+25%)", function()
+    local hum = getHum()
+    if hum then hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25) end
+end)
+
+-- ===================== COMBAT TAB =====================
+
+-- Aimbot.exe
+addToggle(TabCombat, "Aimbot.exe", function(state)
+    if state then
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local _, target = nearestOpponent()
+            if target and Camera then
+                Camera.CFrame = CFrame.new(Camera.CFrame.Position, target.Position)
+            end
+        end)
+        registerLoop("aimbot", conn)
+    else
+        stopLoop("aimbot")
+    end
+end)
+
+-- ESP
+addToggle(TabCombat, "ESP", function(state)
+    local hl = {}
+    local function addAll()
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer and plr.Character then
-                local h = Instance.new("Highlight")
-                h.FillColor = Color3.fromRGB(255, 0, 255)
-                h.OutlineColor = Color3.fromRGB(0, 255, 255)
-                h.FillTransparency = 0.5
-                h.Parent = plr.Character
-                table.insert(highlights, h)
+                local existing
+                for _, h in ipairs(hl) do
+                    if h.Parent == plr.Character then existing = h break end
+                end
+                if not existing then
+                    local h = Instance.new("Highlight")
+                    h.FillColor = Color3.fromRGB(255, 60, 60)
+                    h.OutlineColor = Color3.fromRGB(255, 255, 0)
+                    h.FillTransparency = 0.4
+                    h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                    h.Parent = plr.Character
+                    table.insert(hl, h)
+                end
             end
         end
-        task.delay(5, function()
-            for _, h in ipairs(highlights) do h:Destroy() end
+    end
+    if state then
+        addAll()
+        registerLoop("esp", RunService.RenderStepped:Connect(addAll))
+    else
+        stopLoop("esp")
+        for _, h in ipairs(hl) do h:Destroy() end
+    end
+end)
+
+-- Speed Hack
+addToggle(TabCombat, "Speed Hack (extreme)", function(state)
+    local hum = getHum()
+    if state then
+        if hum then
+            hum.WalkSpeed = 250
+        end
+    else
+        if hum then hum.WalkSpeed = 16 end
+    end
+end)
+
+-- Fly Hack
+addToggle(TabCombat, "Fly Hack", function(state)
+    if state then
+        local root = getRoot()
+        if not root then return end
+        local bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(0, 0, 0)
+        bv.Velocity = Vector3.new(0, 0, 0)
+        bv.Parent = root
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local hum = getHum()
+            local r = getRoot()
+            if not hum or not r then return end
+            local dir = Vector3.new()
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then dir += Camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then dir -= Camera.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then dir -= Camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then dir += Camera.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.new(0, 1, 0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.new(0, 1, 0) end
+            hum.PlatformStand = true
+            bv.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+            bv.Velocity = dir.Magnitude > 0 and dir.Unit * 60 or Vector3.new(0, 0, 0)
         end)
-    end,
-})
-
--- ========== DOUBLE JUMP ==========
-local doubleJumpConn = nil
-local canDoubleJump = false
-local jumpedOnce = false
-
-TabMain:Toggle({
-    Title = "Double Jump",
-    Value = false,
-    Callback = function(state)
-        canDoubleJump = state
-        if state and not doubleJumpConn then
-            doubleJumpConn = UserInputService.JumpRequest:Connect(function()
-                if not canDoubleJump then return end
-                local hum = getHumanoid()
-                if not hum then return end
-                if hum.FloorMaterial == Enum.Material.Air and not jumpedOnce then
-                    jumpedOnce = true
-                    hum:ChangeState(Enum.HumanoidStateType.Jumping)
-                elseif hum.FloorMaterial ~= Enum.Material.Air then
-                    jumpedOnce = false
-                end
-            end)
-        elseif not state and doubleJumpConn then
-            doubleJumpConn:Disconnect()
-            doubleJumpConn = nil
-            jumpedOnce = false
-        end
-    end,
-})
-
--- ========== FAKE CLONE ==========
-TabMain:Button({
-    Title = "Fake Clone",
-    Callback = function()
-        local char = LocalPlayer.Character
-        local root = getRoot()
-        if not char or not root or not char:FindFirstChild("Head") then return end
-        local clone = Instance.new("Model")
-        for _, part in ipairs(char:GetChildren()) do
-            if part:IsA("BasePart") or part:IsA("Shirt") or part:IsA("Pants") then
-                local c = part:Clone()
-                c.Parent = clone
-                if c:IsA("BasePart") then
-                    c.Anchored = true
-                    c.CanCollide = false
-                    c.Transparency = 0.3
-                    c.Color = Color3.fromRGB(0, 255, 255)
-                end
+        registerLoop("fly", conn)
+        registerLoop("fly_bv", {})
+        loops["fly_bv"].bv = bv
+    else
+        stopLoop("fly")
+        local r = getRoot()
+        local hum = getHum()
+        if hum then hum.PlatformStand = false end
+        if r then
+            for _, ch in ipairs(r:GetChildren()) do
+                if ch:IsA("BodyVelocity") then ch:Destroy() end
             end
         end
-        clone.Name = "FakeClone"
-        clone:PivotTo(root.CFrame * CFrame.new(5, 0, 5))
-        clone.Parent = workspace
-        Debris:AddItem(clone, 10)
-    end,
-})
+    end
+end)
 
--- ========== TELEPORT.EXE ==========
-TabAdv:Button({
-    Title = "Teleport.exe (forward)",
-    Callback = function()
-        local root = getRoot()
-        if root then
-            root.CFrame = root.CFrame + root.CFrame.LookVector * 25
-        end
-    end,
-})
-
--- ========== SHADOW STEP ==========
-TabAdv:Button({
-    Title = "Shadow Step",
-    Callback = function()
-        local root = getRoot()
-        if not root then return end
-        local shadow = Instance.new("Part")
-        shadow.Shape = Enum.PartType.Ball
-        shadow.Size = Vector3.new(3, 5, 3)
-        shadow.Material = Enum.Material.Neon
-        shadow.Color = Color3.fromRGB(20, 20, 20)
-        shadow.Anchored = true
-        shadow.CanCollide = false
-        shadow.CFrame = root.CFrame
-        shadow.Parent = workspace
-        Debris:AddItem(shadow, 4)
-        root.CFrame = root.CFrame + root.CFrame.LookVector * 40
-    end,
-})
-
--- ========== AIR WALK (5s) ==========
-local airWalkConn = nil
-TabAdv:Toggle({
-    Title = "Air Walk (5s)",
-    Value = false,
-    Callback = function(state)
-        local function clearPlatform()
-            local p = workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name)
-            if p then p:Destroy() end
-        end
-        if state then
-            airWalkConn = RunService.RenderStepped:Connect(function()
-                local root = getRoot()
-                if root and not workspace:FindFirstChild("AirPlatform_" .. LocalPlayer.Name) then
-                    local plat = Instance.new("Part")
-                    plat.Name = "AirPlatform_" .. LocalPlayer.Name
-                    plat.Size = Vector3.new(6, 0.5, 6)
-                    plat.Anchored = true
-                    plat.Transparency = 1
-                    plat.CFrame = root.CFrame - Vector3.new(0, 3.5, 0)
-                    plat.Parent = workspace
+-- No Clip
+addToggle(TabCombat, "No Clip", function(state)
+    if state then
+        local conn
+        conn = RunService.Stepped:Connect(function()
+            local char = LocalPlayer.Character
+            if char then
+                for _, p in ipairs(char:GetDescendants()) do
+                    if p:IsA("BasePart") then p.CanCollide = false end
                 end
-            end)
-            task.delay(5, function()
-                if airWalkConn then airWalkConn:Disconnect() airWalkConn = nil end
-                clearPlatform()
-            end)
-        else
-            if airWalkConn then airWalkConn:Disconnect() airWalkConn = nil end
-            clearPlatform()
+            end
+        end)
+        registerLoop("noclip", conn)
+    else
+        stopLoop("noclip")
+        local char = LocalPlayer.Character
+        if char then
+            for _, p in ipairs(char:GetDescendants()) do
+                if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.CanCollide = true end
+            end
         end
-    end,
-})
+    end
+end)
 
--- ========== CYBER SHIELD (visual) ==========
-TabAdv:Button({
-    Title = "Cyber Shield",
-    Callback = function()
-        local root = getRoot()
-        if not root then return end
-        local shield = Instance.new("Part")
-        shield.Shape = Enum.PartType.Ball
-        shield.Size = Vector3.new(10, 10, 10)
-        shield.Material = Enum.Material.ForceField
-        shield.Color = Color3.fromRGB(0, 200, 255)
-        shield.Anchored = true
-        shield.CanCollide = false
-        shield.CFrame = root.CFrame
-        shield.Parent = workspace
-        Debris:AddItem(shield, 8)
-    end,
-})
+-- Infinite Jump
+addToggle(TabCombat, "Infinite Jump", function(state)
+    if state then
+        local conn
+        conn = UserInputService.JumpRequest:Connect(function()
+            local hum = getHum()
+            if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+        end)
+        registerLoop("infjump", conn)
+    else
+        stopLoop("infjump")
+    end
+end)
 
--- ========== FLASHBANG.EXE ==========
-TabAdv:Button({
-    Title = "Flashbang.exe",
-    Callback = function()
-        local gui = Instance.new("ScreenGui")
-        gui.Name = "Flashbang"
-        gui.IgnoreGuiInset = true
-        local frame = Instance.new("Frame")
-        frame.Size = UDim2.fromScale(1, 1)
-        frame.BackgroundColor3 = Color3.new(1, 1, 1)
-        frame.Parent = gui
-        gui.Parent = game:GetService("CoreGui")
+-- helper for tool activation loops
+local function toolLoop(id, delayTime, state, activator)
+    if state then
+        local conn
+        conn = task.spawn(function()
+            while loops[id] and loops[id].active do
+                activator()
+                task.wait(delayTime)
+            end
+        end)
+        registerLoop(id, conn)
+        loops[id].active = true
+    else
+        if loops[id] then loops[id].active = false end
+        stopLoop(id)
+    end
+end
+local function activateTool()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then
+        tool:Activate()
+    end
+end
+
+-- Auto Clicker
+addToggle(TabCombat, "Auto Clicker", function(state)
+    loops["autoclick"] = loops["autoclick"] or {}
+    if state then
+        loops["autoclick"].active = true
         task.spawn(function()
-            for i = 1, 20 do
-                frame.BackgroundTransparency = i / 20
+            while loops["autoclick"].active do
+                activateTool()
                 task.wait(0.1)
             end
-            gui:Destroy()
         end)
-    end,
-})
+    else
+        if loops["autoclick"] then loops["autoclick"].active = false end
+    end
+end)
 
--- ========== QUICK HEAL ==========
-TabAdv:Button({
-    Title = "Quick Heal (+25%)",
-    Callback = function()
-        local hum = getHumanoid()
-        if hum then
-            hum.Health = math.min(hum.MaxHealth, hum.Health + hum.MaxHealth * 0.25)
+-- Hitbox Expand (local visual — server hitboxes aren't client-modifiable)
+addButton(TabCombat, "Hitbox Expand (local)", function()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool and tool:FindFirstChild("Handle") then
+        tool.Handle.Size *= Vector3.new(2, 2, 2)
+        task.delay(5, function()
+            if tool.Handle then tool.Handle.Size /= Vector3.new(2, 2, 2) end
+        end)
+        notify("Hitbox expanded (local)")
+    else
+        notify("Equip a tool first")
+    end
+end)
+
+-- Blink Hack
+local blinkCD = false
+addButton(TabCombat, "Blink Hack", function()
+    if blinkCD then return end
+    local root = getRoot() if not root then return end
+    blinkCD = true
+    root.CFrame += root.CFrame.LookVector * 15
+    task.delay(0.5, function() blinkCD = false end)
+end)
+
+-- Rapid Fire
+addToggle(TabCombat, "Rapid Fire", function(state)
+    loops["rapid"] = loops["rapid"] or {}
+    if state then
+        loops["rapid"].active = true
+        task.spawn(function()
+            while loops["rapid"].active do
+                activateTool()
+                task.wait(0.03)
+            end
+        end)
+    else
+        if loops["rapid"] then loops["rapid"].active = false end
+    end
+end)
+
+-- God Mode (local health lock — works where client-authoritative)
+addToggle(TabCombat, "God Mode (local)", function(state)
+    if state then
+        local conn
+        conn = RunService.Stepped:Connect(function()
+            local hum = getHum()
+            if hum then hum.Health = hum.MaxHealth end
+        end)
+        registerLoop("god", conn)
+    else
+        stopLoop("god")
+    end
+end)
+
+-- Auto Dodge
+addToggle(TabCombat, "Auto Dodge", function(state)
+    if state then
+        local conn
+        conn = task.spawn(function()
+            while loops["dodge"] and loops["dodge"].active do
+                local root = getRoot()
+                local _, target = nearestOpponent(25)
+                if root and target then
+                    local away = (root.Position - target.Position)
+                    away = Vector3.new(away.X, 0, away.Z)
+                    if away.Magnitude > 0 then
+                        local bv = Instance.new("BodyVelocity")
+                        bv.MaxForce = Vector3.new(1e5, 0, 1e5)
+                        bv.Velocity = away.Unit * 60
+                        bv.Parent = root
+                        Debris:AddItem(bv, 0.2)
+                    end
+                end
+                task.wait(0.6)
+            end
+        end)
+        loops["dodge"] = loops["dodge"] or {}
+        loops["dodge"].active = true
+    else
+        if loops["dodge"] then loops["dodge"].active = false end
+    end
+end)
+
+-- Silent Aim (aim camera without moving mouse to target)
+addToggle(TabCombat, "Silent Aim", function(state)
+    if state then
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local _, target = nearestOpponent()
+            if target and Camera then
+                Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, target.Position, Vector3.new(0, 1, 0))
+            end
+        end)
+        registerLoop("silent", conn)
+    else
+        stopLoop("silent")
+    end
+end)
+
+-- Spin Bot
+addToggle(TabCombat, "Spin Bot", function(state)
+    if state then
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local root = getRoot()
+            if root then
+                root.CFrame *= CFrame.Angles(0, math.rad(15), 0)
+            end
+        end)
+        registerLoop("spin", conn)
+    else
+        stopLoop("spin")
+    end
+end)
+
+-- Anti-Gravity
+addToggle(TabCombat, "Anti-Gravity", function(state)
+    local hum = getHum()
+    if not hum then return end
+    if state then
+        hum.JumpPower = 200
+        hum.UseJumpPower = true
+    else
+        hum.JumpPower = 50
+        hum.UseJumpPower = true
+    end
+end)
+
+-- Fake Lag (visual glitch effect)
+addToggle(TabCombat, "Fake Lag (visual)", function(state)
+    if state then
+        local conn
+        conn = task.spawn(function()
+            while loops["fakelag"] and loops["fakelag"].active do
+                local char = LocalPlayer.Character
+                if char then
+                    for _, p in ipairs(char:GetDescendants()) do
+                        if p:IsA("BasePart") then
+                            p.Transparency = (p.Transparency == 0) and 0.5 or 0
+                        end
+                    end
+                end
+                task.wait(0.05)
+            end
+        end)
+        loops["fakelag"] = loops["fakelag"] or {}
+        loops["fakelag"].active = true
+    else
+        if loops["fakelag"] then loops["fakelag"].active = false end
+        local char = LocalPlayer.Character
+        if char then
+            for _, p in ipairs(char:GetDescendants()) do
+                if p:IsA("BasePart") then p.Transparency = 0 end
+            end
         end
-    end,
-})
+    end
+end)
 
-WindUI:Notify({ Title = "Loaded", Content = "Cyber Abilities Hub ready", Duration = 4 })
+-- X-Ray (reveals all humanoid NPCs through walls)
+addToggle(TabCombat, "X-Ray", function(state)
+    if state then
+        local hl = {}
+        local function scan()
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("Model") and obj ~= LocalPlayer.Character
+                    and obj:FindFirstChildOfClass("Humanoid")
+                    and obj:FindFirstChild("HumanoidRootPart") then
+                    local already
+                    for _, h in ipairs(hl) do
+                        if h.Parent == obj then already = h break end
+                    end
+                    if not already then
+                        local h = Instance.new("Highlight")
+                        h.FillColor = Color3.fromRGB(0, 255, 0)
+                        h.FillTransparency = 0
+                        h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                        h.Parent = obj
+                        table.insert(hl, h)
+                    end
+                end
+            end
+        end
+        scan()
+        registerLoop("xray", RunService.RenderStepped:Connect(function() end))
+        registerLoop("xray", RunService.Stepped:Connect(function() end))
+        task.spawn(function()
+            while loops["xray"] and loops["xray"].active do
+                -- keep scanning for new NPCs
+                task.wait(0.5)
+                scan()
+            end
+        end)
+        loops["xray"] = loops["xray"] or {}
+        loops["xray"].active = true
+    else
+        if loops["xray"] then loops["xray"].active = false end
+        stopLoop("xray")
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            for _, h in ipairs(obj:GetChildren()) do
+                if h:IsA("Highlight") and h.FillColor == Color3.fromRGB(0, 255, 0) then
+                    h:Destroy()
+                end
+            end
+        end
+    end
+end)
+
+-- Auto Combo
+addToggle(TabCombat, "Auto Combo", function(state)
+    loops["combo"] = loops["combo"] or {}
+    if state then
+        loops["combo"].active = true
+        task.spawn(function()
+            while loops["combo"].active do
+                activateTool()
+                task.wait(0.15)
+                activateTool()
+                task.wait(0.15)
+                activateTool()
+                task.wait(0.6)
+            end
+        end)
+    else
+        if loops["combo"] then loops["combo"].active = false end
+    end
+end)
+
+-- Projectile Spam
+addToggle(TabCombat, "Projectile Spam", function(state)
+    loops["proj"] = loops["proj"] or {}
+    if state then
+        loops["proj"].active = true
+        task.spawn(function()
+            while loops["proj"].active do
+                activateTool()
+                task.wait(0.02)
+            end
+        end)
+    else
+        if loops["proj"] then loops["proj"].active = false end
+    end
+end)
+
+-- Lock-On
+addToggle(TabCombat, "Lock-On", function(state)
+    if state then
+        local conn
+        conn = RunService.RenderStepped:Connect(function()
+            local _, target = nearestOpponent()
+            if target and Camera then
+                Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, target.Position)
+            end
+        end)
+        registerLoop("lockon", conn)
+    else
+        stopLoop("lockon")
+    end
+end)
+
+-- select Basic tab initially
+TabBasic.Parent.Visible = true
+TabBasic.Visible = true
+TabAdv.Visible = false
+TabCombat.Visible = false
+for _, child in ipairs(tabBar:GetChildren()) do
+    if child:IsA("TextButton") then
+        child.BackgroundColor3 = child.Text == "Basic" and Color3.fromRGB(0,140,200) or Color3.fromRGB(40,40,60)
+    end
+end
+
+notify("Cyber Hub loaded!")
