@@ -1,4 +1,4 @@
--- Cyber Hub v6.1 | WindUI | Keybinds + Silent Aim (fixed)
+-- Cyber Hub v6.2 | WindUI | Keybinds + Silent Aim (crash fixed)
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
 local Players = game:GetService("Players")
@@ -54,13 +54,11 @@ local function bindableToggle(tab, title, default, cb)
     end })
 end
 local function flipToggle(title)
-    if not toggleStates[title] then return end
+    if toggleStates[title] == nil then return end
     local newState = not toggleStates[title]
     toggleStates[title] = newState
     local el = toggleElems[title]
-    if el and el.Set then
-        pcall(function() el:Set(newState) end)
-    end
+    if el and el.Set then pcall(function() el:Set(newState) end) end
     toggleCbs[title](newState)
     notify(title .. ": " .. (newState and "ON" or "OFF"))
 end
@@ -676,28 +674,32 @@ local function updateSilentCircle()
 end
 
 local function findSilentTarget()
-    local vpSize = Camera.ViewportSize
-    local center = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
-    local best, bestRoot, bestDist = nil, nil, silent.fov
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer and plr.Character then
-            local root = plr.Character:FindFirstChild("HumanoidRootPart")
-            local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-            if root and hum and hum.Health > 0 then
-                local sp, onScreen = Camera:WorldToViewportPoint(root.Position)
-                if onScreen and sp.Z > 0 then
-                    local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-                    if dist < bestDist then
-                        if not silent.wallCheck or hasLineOfSight(root) then
-                            bestDist = dist
-                            best, bestRoot = plr, root
+    local ok, plr, root = pcall(function()
+        local vpSize = Camera.ViewportSize
+        local center = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
+        local best, bestRoot, bestDist = nil, nil, silent.fov
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character then
+                local r = p.Character:FindFirstChild("HumanoidRootPart")
+                local hum = p.Character:FindFirstChildOfClass("Humanoid")
+                if r and hum and hum.Health > 0 then
+                    local sp, onScreen = Camera:WorldToViewportPoint(r.Position)
+                    if onScreen and sp.Z > 0 then
+                        local dist = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if dist < bestDist then
+                            if not silent.wallCheck or hasLineOfSight(r) then
+                                bestDist = dist
+                                best, bestRoot = p, r
+                            end
                         end
                     end
                 end
             end
         end
-    end
-    return best, bestRoot
+        return best, bestRoot
+    end)
+    if ok then return plr, root end
+    return nil, nil
 end
 
 TabSilent:Slider({ Title = "Silent Aim FOV", Value = { Min = 20, Max = 600, Default = 120 },
@@ -720,35 +722,51 @@ end)
 
 RunService.RenderStepped:Connect(updateSilentCircle)
 
--- hooks: one __namecall hook handles Raycast redirect + FireServer arg rewrite
+-- ============ SAFE __namecall HOOK (re-entrancy guarded) ============
 if hookmetamethod and newcclosure and getnamecallmethod then
+    local inHook = false
     local oldNamecall
     oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        -- fast exit for everything we don't care about
+        if inHook or not silent.enabled then
+            return oldNamecall(self, ...)
+        end
+
         local method = getnamecallmethod()
-        local args = { ... }
+        if method ~= "Raycast" and method ~= "FindPartOnRay" and method ~= "FireServer" then
+            return oldNamecall(self, ...)
+        end
 
-        if silent.enabled and typeof(self) == "Instance" then
+        inHook = true
+        local ok, a, b, c = pcall(function()
             local _, targetRoot = findSilentTarget()
+            if not targetRoot then return false end
 
-            -- redirect hitscan rays at the target
-            if targetRoot and self == workspace and (method == "Raycast" or method == "FindPartOnRay") then
-                local origin
-                if method == "Raycast" then
-                    origin = args[1]
-                else
-                    local ray = args[1]
-                    origin = typeof(ray) == "Ray" and ray.Origin or nil
+            local args = { ... }
+
+            if method == "Raycast" and self == workspace then
+                local origin = args[1]
+                local params = RaycastParams.new()
+                params.FilterType = Enum.RaycastFilterType.Exclude
+                params.FilterDescendantsInstances = { LocalPlayer.Character, targetRoot.Parent }
+                local result = workspace:Raycast(origin, targetRoot.Position - origin, params)
+                if result then
+                    -- return a fake call result pointing at the target
+                    return true, result
                 end
+            elseif method == "FindPartOnRay" and self == workspace then
+                local ray = args[1]
+                local origin = (typeof(ray) == "Ray") and ray.Origin or nil
                 if origin then
                     local params = RaycastParams.new()
                     params.FilterType = Enum.RaycastFilterType.Exclude
                     params.FilterDescendantsInstances = { LocalPlayer.Character, targetRoot.Parent }
-                    return workspace:Raycast(origin, targetRoot.Position - origin, params)
+                    local result = workspace:Raycast(origin, targetRoot.Position - origin, params)
+                    if result then
+                        return true, result.Instance, result.Position, result.Normal
+                    end
                 end
-            end
-
-            -- rewrite "where the hit happened" args in remote calls
-            if targetRoot and method == "FireServer" and self:IsA("RemoteEvent") then
+            elseif method == "FireServer" then
                 local root = getRoot()
                 if root then
                     for i, v in ipairs(args) do
@@ -758,11 +776,19 @@ if hookmetamethod and newcclosure and getnamecallmethod then
                             args[i] = targetRoot.Position
                         end
                     end
+                    inHook = false
+                    return oldNamecall(self, unpack(args))
                 end
             end
+            return false
+        end)
+        inHook = false
+        if ok and a == true then
+            if method == "FireServer" then return a end -- already handled inside
+            if method == "Raycast" then return a end
+            if method == "FindPartOnRay" then return a, b, c end
         end
-
-        return oldNamecall(self, unpack(args))
+        return oldNamecall(self, ...)
     end))
 end
 
@@ -785,16 +811,11 @@ local uiKey = "RightShift"
 local waitingBind = nil
 local bindButtons = {}
 
-local function makeBindRow(featureName)
-    local label = featureName .. "  |  Bind: " .. (keybinds[featureName] or "None")
-    bindButtons[featureName] = TabKeys:Button({ Title = label, Callback = function()
-        notify("Press any key to bind... (Backspace to clear)")
-        waitingBind = featureName
-    end })
-end
-
 for name in pairs(keybinds) do
-    makeBindRow(name)
+    bindButtons[name] = TabKeys:Button({ Title = name .. "  |  Bind: None", Callback = function()
+        notify("Press any key to bind... (Backspace to clear)")
+        waitingBind = name
+    end })
 end
 
 bindButtons["__UI__"] = TabKeys:Button({ Title = "Show/Hide UI  |  Bind: " .. uiKey, Callback = function()
@@ -823,11 +844,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 
     if waitingBind then
         if keyName == "Backspace" then
-            if waitingBind == "__UI__" then
-                uiKey = nil
-            else
-                keybinds[waitingBind] = nil
-            end
+            if waitingBind == "__UI__" then uiKey = nil else keybinds[waitingBind] = nil end
             notify("Bind cleared")
         else
             if waitingBind == "__UI__" then
@@ -874,4 +891,4 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 Window:SelectTab(1)
-notify("Cyber Hub v6.1 loaded!")
+notify("Cyber Hub v6.2 loaded!")
