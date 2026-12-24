@@ -1,4 +1,4 @@
--- Cyber Hub v6 | WindUI | + Keybinds tab + Silent Aim tab (Blox Fruits)
+-- Cyber Hub v6.1 | WindUI | Keybinds + Silent Aim (fixed)
 local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
 
 local Players = game:GetService("Players")
@@ -43,21 +43,25 @@ local TabCombat  = Window:Tab({ Title = "Combat",     Icon = "crosshair" })
 local TabSilent  = Window:Tab({ Title = "Silent Aim", Icon = "target" })
 local TabKeys    = Window:Tab({ Title = "Keybinds",   Icon = "keyboard" })
 
--- bindable-toggle registry (keybinds flip these + sync WindUI visuals)
+-- bindable toggle registry
 local toggleStates, toggleElems, toggleCbs = {}, {}, {}
 local function bindableToggle(tab, title, default, cb)
     toggleStates[title] = default
+    toggleCbs[title] = cb
     toggleElems[title] = tab:Toggle({ Title = title, Value = default, Callback = function(state)
         toggleStates[title] = state
         cb(state)
     end })
-    toggleCbs[title] = cb
 end
 local function flipToggle(title)
+    if not toggleStates[title] then return end
     local newState = not toggleStates[title]
     toggleStates[title] = newState
     local el = toggleElems[title]
-    if el and el.Set then pcall(function() el:Set(newState) end) else toggleCbs[title](newState) end
+    if el and el.Set then
+        pcall(function() el:Set(newState) end)
+    end
+    toggleCbs[title](newState)
     notify(title .. ": " .. (newState and "ON" or "OFF"))
 end
 
@@ -409,14 +413,16 @@ bindableToggle(TabCombat, "No Clip", false, function(state)
                 end
             end
         end))
+        registerCleanup("noclip", function()
+            local char = LocalPlayer.Character
+            if char then
+                for _, p in ipairs(char:GetDescendants()) do
+                    if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.CanCollide = true end
+                end
+            end
+        end)
     else
         stopLoop("noclip")
-        local char = LocalPlayer.Character
-        if char then
-            for _, p in ipairs(char:GetDescendants()) do
-                if p:IsA("BasePart") and p.Name ~= "HumanoidRootPart" then p.CanCollide = true end
-            end
-        end
     end
 end)
 
@@ -457,6 +463,7 @@ end
 TabCombat:Toggle({ Title = "Auto Clicker", Value = false, Callback = function(s) spamTool("autoclick", s, 0.1) end })
 TabCombat:Toggle({ Title = "Rapid Fire", Value = false, Callback = function(s) spamTool("rapid", s, 0.03) end })
 TabCombat:Toggle({ Title = "Projectile Spam", Value = false, Callback = function(s) spamTool("proj", s, 0.02) end })
+
 TabCombat:Toggle({ Title = "Auto Combo", Value = false, Callback = function(state)
     if state then
         loops["combo"] = loops["combo"] or {}
@@ -469,8 +476,8 @@ TabCombat:Toggle({ Title = "Auto Combo", Value = false, Callback = function(stat
             end
         end)
         registerCleanup("combo", function() loops["combo"].active = false end)
-    elseif loops["combo"] then
-        loops["combo"].active = false
+    else
+        if loops["combo"] then loops["combo"].active = false end
     end
 end })
 
@@ -532,8 +539,8 @@ TabCombat:Toggle({ Title = "Auto Dodge", Value = false, Callback = function(stat
             end
         end)
         registerCleanup("dodge", function() loops["dodge"].active = false end)
-    elseif loops["dodge"] then
-        loops["dodge"].active = false
+    else
+        if loops["dodge"] then loops["dodge"].active = false end
     end
 end })
 
@@ -559,18 +566,17 @@ bindableToggle(TabCombat, "Spin Bot", false, function(state)
     else
         stopLoop("spin")
     end
-end })
+end)
 
--- (fix: above line should not have a stray brace)
-TabCombat:Toggle({ Title = "Anti-Gravity", Value = false, Callback = function(state)
+bindableToggle(TabCombat, "Anti-Gravity", false, function(state)
     local hum = getHum()
     if hum then
         hum.UseJumpPower = true
         hum.JumpPower = state and 200 or 50
     end
-end })
+end)
 
-TabCombat:Toggle({ Title = "Fake Lag (visual)", Value = false, Callback = function(state)
+bindableToggle(TabCombat, "Fake Lag (visual)", false, function(state)
     if state then
         loops["fakelag"] = loops["fakelag"] or {}
         loops["fakelag"].active = true
@@ -599,9 +605,9 @@ TabCombat:Toggle({ Title = "Fake Lag (visual)", Value = false, Callback = functi
     else
         stopLoop("fakelag")
     end
-end })
+end)
 
-TabCombat:Toggle({ Title = "X-Ray", Value = false, Callback = function(state)
+bindableToggle(TabCombat, "X-Ray", false, function(state)
     local hl = {}
     if state then
         loops["xray"] = loops["xray"] or {}
@@ -634,7 +640,7 @@ TabCombat:Toggle({ Title = "X-Ray", Value = false, Callback = function(state)
     else
         stopLoop("xray")
     end
-end })
+end)
 
 bindableToggle(TabCombat, "Lock-On", false, function(state)
     if state then
@@ -648,9 +654,9 @@ bindableToggle(TabCombat, "Lock-On", false, function(state)
     else
         stopLoop("lockon")
     end
-end })
+end)
 
--- ============ SILENT AIM TAB (Blox Fruits — no camera snap) ============
+-- ============ SILENT AIM TAB (Blox Fruits) ============
 local silent = { fov = 120, enabled = false, wallCheck = false, showCircle = true }
 
 local silentCircle
@@ -669,7 +675,6 @@ local function updateSilentCircle()
     silentCircle.Visible = silent.enabled and silent.showCircle
 end
 
--- closest-to-cursor target inside silent FOV circle
 local function findSilentTarget()
     local vpSize = Camera.ViewportSize
     local center = Vector2.new(vpSize.X / 2, vpSize.Y / 2)
@@ -695,116 +700,6 @@ local function findSilentTarget()
     return best, bestRoot
 end
 
--- ======= SILENT AIM HOOKS =======
--- 1) Raycast redirect: game raycasts toward the target instead of your crosshair
--- 2) RemoteEvent FireServer: CFrame arguments near you get rewritten to the target
-if hookmetamethod then
-    local oldNamecall
-    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local method = getnamecallmethod()
-        local args = { ... }
-
-        if silent.enabled and self == workspace and (method == "Raycast" or method == "FindPartOnRay") then
-            local _, targetRoot = findSilentTarget()
-            if targetRoot then
-                local ok, result = pcall(function()
-                    if method == "Raycast" then
-                        local origin = args[1]
-                        local params = args[3] or RaycastParams.new()
-                        params.FilterType = Enum.RaycastFilterType.Exclude
-                        local filter = params.FilterDescendantsInstances or {}
-                        table.insert(filter, LocalPlayer.Character)
-                        params.FilterDescendantsInstances = filter
-                        -- redirect the ray at the target's hitbox
-                        return workspace:Raycast(origin, targetRoot.Position - origin, params)
-                    else
-                        local ray = args[1]
-                        local origin = ray.Origin
-                        local params = args[2] or RaycastParams.new()
-                        params.FilterType = Enum.RaycastFilterType.Exclude
-                        local filter = params.FilterDescendantsInstances or {}
-                        table.insert(filter, LocalPlayer.Character)
-                        params.FilterDescendantsInstances = filter
-                        return workspace:Raycast(origin, targetRoot.Position - origin, params)
-                    end
-                end)
-                if ok and result then return result end
-            end
-        end
-
-        return oldNamecall(self, ...)
-    end))
-
-    local oldIndex
-    oldIndex = hookmetamethod(game, "__index", newcclosure(function(t, k)
-        -- placeholder for future hooks
-        return oldIndex(t, k)
-    end))
-end
-
--- FireServer hook: rewrite CFrame/position args in remote calls while silent aim is on
-if hookfunction and getrawmetatable then
-    for _, obj in ipairs(game:GetDescendants()) do
-        if obj:IsA("RemoteEvent") then
-            local old
-            old = hookfunction(obj.FireServer, function(self, ...)
-                local args = { ... }
-                if silent.enabled and self == obj then
-                    local _, targetRoot = findSilentTarget()
-                    if targetRoot then
-                        for i, v in ipairs(args) do
-                            if typeof(v) == "CFrame" then
-                                local root = getRoot()
-                                -- only rewrite CFrames that look like "where my hit happened"
-                                if root and (v.Position - root.Position).Magnitude < 80 then
-                                    args[i] = CFrame.new(targetRoot.Position)
-                                end
-                            elseif typeof(v) == "Vector3" then
-                                local root = getRoot()
-                                if root and (v - root.Position).Magnitude < 80 then
-                                    args[i] = targetRoot.Position
-                                end
-                            end
-                        end
-                    end
-                end
-                return old(self, unpack(args))
-            end)
-        end
-    end
-    -- catch remotes added later
-    game.DescendantAdded:Connect(function(obj)
-        if obj:IsA("RemoteEvent") then
-            task.wait(0.5)
-            if obj.Parent then
-                local old
-                old = hookfunction(obj.FireServer, function(self, ...)
-                    local args = { ... }
-                    if silent.enabled then
-                        local _, targetRoot = findSilentTarget()
-                        if targetRoot then
-                            for i, v in ipairs(args) do
-                                if typeof(v) == "CFrame" then
-                                    local root = getRoot()
-                                    if root and (v.Position - root.Position).Magnitude < 80 then
-                                        args[i] = CFrame.new(targetRoot.Position)
-                                    end
-                                elseif typeof(v) == "Vector3" then
-                                    local root = getRoot()
-                                    if root and (v - root.Position).Magnitude < 80 then
-                                        args[i] = targetRoot.Position
-                                    end
-                                end
-                            end
-                        end
-                    end
-                    return old(self, unpack(args))
-                end)
-            end
-        end
-    end)
-end
-
 TabSilent:Slider({ Title = "Silent Aim FOV", Value = { Min = 20, Max = 600, Default = 120 },
     Callback = function(v) silent.fov = v updateSilentCircle() end })
 
@@ -820,14 +715,61 @@ end })
 bindableToggle(TabSilent, "Silent Aim (BloxFruits)", false, function(state)
     silent.enabled = state
     updateSilentCircle()
-    notify(state and "Silent Aim ON — shots redirect inside FOV" or "Silent Aim OFF")
-end })
+    notify(state and "Silent Aim ON" or "Silent Aim OFF")
+end)
 
 RunService.RenderStepped:Connect(updateSilentCircle)
 
+-- hooks: one __namecall hook handles Raycast redirect + FireServer arg rewrite
+if hookmetamethod and newcclosure and getnamecallmethod then
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+        local method = getnamecallmethod()
+        local args = { ... }
+
+        if silent.enabled and typeof(self) == "Instance" then
+            local _, targetRoot = findSilentTarget()
+
+            -- redirect hitscan rays at the target
+            if targetRoot and self == workspace and (method == "Raycast" or method == "FindPartOnRay") then
+                local origin
+                if method == "Raycast" then
+                    origin = args[1]
+                else
+                    local ray = args[1]
+                    origin = typeof(ray) == "Ray" and ray.Origin or nil
+                end
+                if origin then
+                    local params = RaycastParams.new()
+                    params.FilterType = Enum.RaycastFilterType.Exclude
+                    params.FilterDescendantsInstances = { LocalPlayer.Character, targetRoot.Parent }
+                    return workspace:Raycast(origin, targetRoot.Position - origin, params)
+                end
+            end
+
+            -- rewrite "where the hit happened" args in remote calls
+            if targetRoot and method == "FireServer" and self:IsA("RemoteEvent") then
+                local root = getRoot()
+                if root then
+                    for i, v in ipairs(args) do
+                        if typeof(v) == "CFrame" and (v.Position - root.Position).Magnitude < 80 then
+                            args[i] = CFrame.new(targetRoot.Position)
+                        elseif typeof(v) == "Vector3" and (v - root.Position).Magnitude < 80 then
+                            args[i] = targetRoot.Position
+                        end
+                    end
+                end
+            end
+        end
+
+        return oldNamecall(self, unpack(args))
+    end))
+end
+
 -- ============ KEYBINDS TAB ============
-local keybinds = {        -- feature name -> key name (Enum.KeyCode names)
+local keybinds = {
     ["Speed.exe (+50% / 8s)"] = nil,
+    ["Double Jump"] = nil,
     ["Aimbot.exe"] = nil,
     ["ESP"] = nil,
     ["Speed Hack (extreme)"] = nil,
@@ -840,50 +782,53 @@ local keybinds = {        -- feature name -> key name (Enum.KeyCode names)
     ["Silent Aim (BloxFruits)"] = nil,
 }
 local uiKey = "RightShift"
-
-local waitingBind = nil  -- name of feature waiting for a key press
-
-local function refreshBindButtons()
-    for _, child in ipairs(bindFolder) do
-        child:Destroy()
-    end
-end
-
--- store buttons so we can update their labels
+local waitingBind = nil
 local bindButtons = {}
+
 local function makeBindRow(featureName)
-    local b = TabKeys:Button({ Title = featureName .. "  |  Bind: " .. (keybinds[featureName] or "None"), Callback = function()
-        notify("Press any key to bind '" .. featureName .. "'... (Backspace to clear)")
+    local label = featureName .. "  |  Bind: " .. (keybinds[featureName] or "None")
+    bindButtons[featureName] = TabKeys:Button({ Title = label, Callback = function()
+        notify("Press any key to bind... (Backspace to clear)")
         waitingBind = featureName
     end })
-    bindButtons[featureName] = b
 end
 
 for name in pairs(keybinds) do
     makeBindRow(name)
 end
 
-TabKeys:Button({ Title = "Show/Hide UI  |  Bind: " .. uiKey, Callback = function()
+bindButtons["__UI__"] = TabKeys:Button({ Title = "Show/Hide UI  |  Bind: " .. uiKey, Callback = function()
     notify("Press any key to bind UI toggle... (Backspace to clear)")
     waitingBind = "__UI__"
 end })
 
--- key listener
+local function updateBindLabels()
+    for feat, btn in pairs(bindButtons) do
+        if btn and btn.SetTitle then
+            local label
+            if feat == "__UI__" then
+                label = "Show/Hide UI  |  Bind: " .. (uiKey or "None")
+            else
+                label = feat .. "  |  Bind: " .. (keybinds[feat] or "None")
+            end
+            pcall(function() btn:SetTitle(label) end)
+        end
+    end
+end
+
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
-    if gameProcessed then return end  -- don't fire while typing in chat
+    if gameProcessed then return end
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
     local keyName = input.KeyCode.Name
 
-    -- assign pending bind
     if waitingBind then
         if keyName == "Backspace" then
             if waitingBind == "__UI__" then
                 uiKey = nil
-                notify("UI bind cleared")
             else
                 keybinds[waitingBind] = nil
-                notify("Bind cleared for " .. waitingBind)
             end
+            notify("Bind cleared")
         else
             if waitingBind == "__UI__" then
                 uiKey = keyName
@@ -894,29 +839,32 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
             end
         end
         waitingBind = nil
-        -- update button labels
-        for feat, btn in pairs(bindButtons) do
-            if btn and btn.SetTitle then
-                pcall(function() btn:SetTitle(feat .. "  |  Bind: " .. (keybinds[feat] or "None")) end)
-            end
-        end
+        updateBindLabels()
         return
     end
 
-    -- UI toggle
     if uiKey and keyName == uiKey then
-        -- find the WindUI ScreenGui in CoreGui and toggle it
+        local toggled = false
         for _, gui2 in ipairs(game:GetService("CoreGui"):GetChildren()) do
             if gui2:IsA("ScreenGui") and gui2.Name:lower():find("wind") then
                 gui2.Enabled = not gui2.Enabled
-                return
+                toggled = true
+                break
             end
         end
-        notify("Couldn't find UI ScreenGui to toggle")
+        if not toggled then
+            for _, gui2 in ipairs(LocalPlayer:WaitForChild("PlayerGui"):GetChildren()) do
+                if gui2:IsA("ScreenGui") and gui2.Name:lower():find("wind") then
+                    gui2.Enabled = not gui2.Enabled
+                    toggled = true
+                    break
+                end
+            end
+        end
+        if not toggled then notify("Couldn't find the UI ScreenGui") end
         return
     end
 
-    -- feature toggles
     for feat, boundKey in pairs(keybinds) do
         if boundKey == keyName then
             flipToggle(feat)
@@ -926,4 +874,4 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 end)
 
 Window:SelectTab(1)
-notify("Cyber Hub v6 loaded! Check Keybinds tab")
+notify("Cyber Hub v6.1 loaded!")
